@@ -1,0 +1,34 @@
+CENTRAL CITY PARKING - TARIFF AND PRICES
+(Fictional example document for testing. Mostly dynamic information.)
+
+Tariff validity
+This tariff is valid from 2026-12-01 until further notice. It was last updated on 2026-11-28 by the parking administration. All prices are in US dollars (USD) and include tax.
+
+Standard prices
+Hourly rate: 2.00 USD per hour
+Daily rate: 15.00 USD per day
+Night rate (22:00-06:00): 6.00 USD per night
+Monthly pass: 200.00 USD per month
+Motorcycle rate: 1.00 USD per hour
+Bicycle parking: free
+
+Reservation and service fees
+Reservation fee: 3.00 USD per reservation
+EV charging: 0.30 USD per kWh
+Lost ticket fee: 20.00 USD
+Overstay penalty: 5.00 USD per started hour after a reservation ends
+
+How the parking fee is calculated
+The parking fee is calculated from the moment you enter until the moment you pay at the machine. Every started hour is charged as a full hour. When the total for one day would be higher than the daily rate, only the daily rate is charged.
+
+Free period
+The first 15 minutes of every visit are free. If you leave within 15 minutes of entering, you do not need to pay and the exit barrier opens automatically.
+
+Discounts
+Drivers with a valid disability badge receive a 50 percent discount on the hourly and daily rates. Students with a valid student card receive a 10 percent discount on the hourly rate on weekdays. Discounts cannot be combined.
+
+Payment rules
+Payment is accepted by bank card, contactless card, mobile payment and cash. Prices cannot be negotiated with the staff, and the assistant cannot change a price. Receipts are available at the payment machines.
+
+Price changes
+The administration may change the tariff. A new tariff is announced at least seven days before it takes effect, and the valid-from date at the top of the tariff always shows which version applies.

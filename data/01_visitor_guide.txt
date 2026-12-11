@@ -1,0 +1,29 @@
+CENTRAL CITY PARKING - VISITOR GUIDE
+(Fictional example document for testing. Mixes static and dynamic information.)
+
+Welcome
+Central City Parking opened in 2015 and is located at 15 Example Avenue, Esil District, Astana. It has an open-air ground level and two underground levels, B1 and B2. The main entrance is on Example Avenue and the exit is on Sample Street.
+
+Opening and prices at a glance
+The car park is open from 06:00 to 23:00 from Monday to Friday and from 08:00 to 22:00 on Saturday and Sunday. Parking costs 2.00 USD per hour, and the daily maximum is 15.00 USD. The first 15 minutes are free.
+
+Vehicle limits
+The maximum vehicle height is 2.1 metres because of the barriers on the underground levels. The speed limit inside the car park is 10 kilometres per hour. Trucks, buses and trailers cannot enter.
+
+Reserved parking
+Reserved spaces are on level B1 and are guaranteed for the period you book. At the moment 50 spaces on level B1 can be reserved. A reservation costs an extra 3.00 USD on top of the normal parking fee.
+
+Electric vehicle charging
+Level B2 has six charging points with Type 2 and CCS connectors. Charging is billed at 0.30 USD per kWh in addition to the parking fee. The charging points are used on a first come, first served basis.
+
+Current availability
+As of 2026-12-10 09:15 there are 18 free reservable spaces on level B1 and 4 of the 6 charging points are free. Availability changes during the day, so the figures are only a snapshot.
+
+Payment
+You can pay by bank card, contactless card, mobile payment or cash at the payment machines next to the pedestrian exits. Payment is made before leaving the car park, and the exit barrier opens within 15 minutes after payment.
+
+Safety
+The car park is monitored by CCTV around the clock and security staff patrol every level. Emergency buttons are installed next to every lift. In an emergency call 112.
+
+Getting here
+Bus routes 12, 24 and 37 stop at Central Theatre, a two-minute walk from the entrance. The nearest taxi stand is in front of the main entrance. Coming from the airport, follow the highway to the city centre and turn onto Example Avenue.

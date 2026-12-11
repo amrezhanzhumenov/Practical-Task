@@ -1,0 +1,31 @@
+CENTRAL CITY PARKING - CAPACITY AND AVAILABILITY
+(Fictional example document for testing. Mixes static and dynamic information.)
+
+Total capacity
+Central City Parking has 320 parking spaces in total: 100 on the ground level, 120 on level B1 and 100 on level B2. Of the 120 spaces on level B1, 50 spaces can be reserved in advance.
+
+Special bays
+The car park has 12 accessible bays for disabled drivers, 4 on every level. There are 6 electric vehicle charging points on level B2 and 20 motorcycle bays on level B1 near the Sample Street exit.
+
+Live availability snapshot
+Status as of 2026-12-10 09:15:
+Ground level: 34 free of 100
+Level B1: 22 free of 120
+Level B2: 41 free of 100
+Reservable spaces: 18 free of 50
+EV charging points: 4 free of 6
+
+How availability is updated
+The availability figures are updated by the barrier system every five minutes. A figure shown in a document or announcement can be out of date a few minutes later, so the live data in the assistant is more reliable than any printed number.
+
+Busy periods
+The car park is usually busiest between 17:00 and 20:00 on weekdays and during events at the Central Theatre. The quietest period is usually between 10:00 and 14:00 on Sundays. Arriving early or booking a space helps to avoid queues.
+
+When the car park is full
+When no spaces are free, a red FULL sign is shown at the entrance and the barrier stays closed until a vehicle leaves. Drivers with a reservation can still use the reserved-parking entrance on Sample Street.
+
+Reservation capacity
+Only 50 spaces can be reserved at the same time for any given period. If all 50 are taken for the dates you ask for, the reservation request is rejected and you can try different times.
+
+Guaranteed space
+A reservation guarantees a space on level B1, but not a specific bay number. The attendant or the signs show which bay to use when you arrive.

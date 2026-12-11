@@ -1,0 +1,26 @@
+CENTRAL CITY PARKING - ANNOUNCEMENTS AND EVENTS
+(Fictional example document for testing. Mostly dynamic, time-limited information.)
+
+How announcements work
+Announcements are written by the parking administrators and are valid only until the date shown in each notice. Expired announcements should not be used to answer questions. Permanent rules are described in the rules and booking documents.
+
+Announcement 2026-12-01: new tariff
+A new tariff takes effect on 2026-12-01. The hourly rate is 2.00 USD and the daily rate is 15.00 USD. The full list of prices is published in the tariff document.
+
+Announcement 2026-12-07: Sample Street exit works
+Road works are in progress at the Sample Street exit from 2026-12-07 to 2026-12-20. Exit lane 2 is closed, and all vehicles leave through exit lane 1. Expect queues of up to 10 minutes between 17:00 and 19:00.
+
+Event 2026-12-12: theatre gala
+A gala evening at the Central Theatre on 2026-12-12 is expected to fill the car park between 17:00 and 21:00. An event surcharge of 2.00 USD per entry applies from 17:00 to 23:00 on that day. Reservations are strongly recommended.
+
+Event 2026-12-31: New Year's Eve
+On New Year's Eve a flat rate of 10.00 USD applies for any vehicle entering between 18:00 and 23:59. The car park stays open until 06:00 on 2027-01-01. Advance reservations for this night open on 2026-12-15.
+
+Promotion until 2027-01-31
+Customers who make a reservation for five or more consecutive days receive the fifth day free. The promotion is valid for reservations that start before 2027-01-31 and cannot be combined with other discounts.
+
+Planned improvements
+The administration plans to add four more EV charging points on level B2 in spring 2027. The date can change, and the new points are not yet available for customers.
+
+Where to find notices
+Printed notices are posted at the entrance and next to the payment machines. The assistant also uses the latest notices when it answers questions about prices, hours and closures.

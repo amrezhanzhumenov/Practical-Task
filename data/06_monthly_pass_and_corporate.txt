@@ -1,0 +1,26 @@
+CENTRAL CITY PARKING - MONTHLY PASS AND CORPORATE PARKING
+(Fictional example document for testing. Mixes static and dynamic information.)
+
+What a monthly pass is
+A monthly pass gives one named vehicle unlimited entries to the ground level and level B2 for one calendar month. It does not guarantee a space, and it does not include level B1, which is for reserved parking only.
+
+Monthly pass price
+A monthly pass costs 200.00 USD per month. Customers who pay for six months at once receive a 10 percent discount. A refundable deposit of 10.00 USD is charged for the access card.
+
+Who can apply
+Any adult driver with a registered vehicle can apply for a monthly pass. The pass is issued for one vehicle registration number and cannot be transferred to another person. A change of vehicle must be reported to the administrator.
+
+How to apply
+To apply, visit the information desk next to the Sample Street exit with your identity document, the vehicle registration certificate and a payment card. The administrator checks the documents and issues the access card, usually on the same day.
+
+Availability of passes
+The number of monthly passes is limited. As of 2026-12-10, 35 passes are still available and 12 people are on the waiting list. When a pass becomes free, the first person on the waiting list is contacted by phone.
+
+Corporate parking
+Companies can buy 10 or more monthly passes for their employees. Corporate customers receive a 15 percent discount on the monthly price and one invoice per month. A company contract is signed with the administrator.
+
+Cancelling a pass
+A monthly pass can be cancelled at any time, but the fee for the current month is not refunded. The access card must be returned to the information desk to get the 10.00 USD deposit back.
+
+Personal data
+The personal data collected for a pass is used only to issue and manage the pass. It is stored securely and never shared with other customers.

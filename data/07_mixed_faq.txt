@@ -1,0 +1,29 @@
+CENTRAL CITY PARKING - FREQUENTLY ASKED QUESTIONS
+(Fictional example document for testing. Each answer mixes static and dynamic information.)
+
+How much does it cost to park for three hours?
+Three hours at the hourly rate of 2.00 USD cost 6.00 USD. Every started hour is charged as a full hour, so three hours and ten minutes are charged as four hours, which is 8.00 USD. The first 15 minutes of a visit are free.
+
+Is the car park open on Sunday?
+Yes. On Saturday and Sunday the car park is open from 08:00 to 22:00. The entrance closes at 22:00, but vehicles already inside can leave at any time.
+
+Can I enter at midnight?
+No. The entrance barrier is closed outside opening hours, which end at 23:00 on weekdays and at 22:00 on weekends. Only on 2026-12-31 does the car park stay open until 06:00 the next morning.
+
+How many free spaces are there right now?
+The exact number changes every few minutes, so please ask the assistant for the live figure. At 09:15 on 2026-12-10 there were 34 free spaces on the ground level, 22 on level B1 and 41 on level B2.
+
+Can I park a van or a tall vehicle?
+Small vans are accepted if the total height, including roof boxes or cargo, is not more than 2.1 metres. Vehicles higher than 2.1 metres cannot pass the height barrier and must park elsewhere.
+
+What happens if I overstay my reservation?
+If you stay after the end time of your reservation, the overstay penalty of 5.00 USD per started hour applies in addition to the normal tariff. Please contact the administrator if you expect to be late.
+
+What is the discount for disabled drivers?
+Drivers with a valid disability badge receive a 50 percent discount on the hourly and daily rates. The badge must be displayed on the windscreen, and the discount is applied at the payment machine or by the attendant.
+
+How do I contact the administrator?
+Write to info@central-city-parking.example or call +7 000 000 0000 during office hours, Monday-Friday from 09:00 to 18:00. These are fictional contact details used for testing. In an emergency always call 112.
+
+Do you charge for electric vehicle charging?
+Yes. Charging costs 0.30 USD per kWh in addition to the parking fee. Level B2 has six charging points, but level B2 is closed from 2026-12-14 to 2026-12-16 for maintenance, so charging is not available on those days.
