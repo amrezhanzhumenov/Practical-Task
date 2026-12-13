@@ -1,8 +1,0 @@
-langchain
-langchain-community
-langchain-chroma
-langchain-ollama
-langgraph
-langgraph-checkpoint-sqlite
-python-dotenv
-pydantic

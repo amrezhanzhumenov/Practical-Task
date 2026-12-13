@@ -5,17 +5,14 @@ import hashlib
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime
+
 from langchain_ollama import ChatOllama, OllamaEmbeddings
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_chroma import Chroma
 from langchain_community.document_loaders import DirectoryLoader, TextLoader
 
-
-
 from guardrails import apply_input_guard, BLOCK_MESSAGE
-
-
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_PATH = os.path.join(BASE_DIR, "data")
@@ -24,7 +21,7 @@ DB_PATH = os.path.join(BASE_DIR, "sql_db", "parking.db")
 
 K = 3
 THRESHOLD = 0.45
-
+TIME_FMT = "%Y-%m-%d %H:%M"
 
 
 @contextmanager
@@ -56,7 +53,7 @@ def init_db():
 
 
 def save_reservation(data):
-    now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    now = datetime.now().strftime(TIME_FMT)
     with db() as conn:
         cur = conn.execute(
             "INSERT INTO reservations "
@@ -76,9 +73,7 @@ def set_status(reservation_id, status):
 
 init_db()
 
-
 embeddings = OllamaEmbeddings(model="nomic-embed-text")
-
 vector_store = Chroma(
     collection_name="example_collection",
     embedding_function=embeddings,
@@ -87,7 +82,7 @@ vector_store = Chroma(
 )
 
 
-def _chunk_id(text, source):
+def chunk_id(text, source):
     return hashlib.sha1(f"{source}\x00{text}".encode("utf-8")).hexdigest()[:16]
 
 
@@ -105,12 +100,13 @@ def sync_index():
     ).load()
 
     if not docs:
-        raise SystemExit(f"No .txt files under {DATA_PATH}, index untouched.")
+        raise SystemExit(f"No .txt files under {DATA_PATH}")
 
     splitter = RecursiveCharacterTextSplitter(chunk_size=500, chunk_overlap=100)
+
     wanted = {}
     for c in splitter.split_documents(docs):
-        cid = _chunk_id(c.page_content, c.metadata.get("source", ""))
+        cid = chunk_id(c.page_content, c.metadata.get("source", ""))
         c.metadata["chunk_id"] = cid
         wanted[cid] = c
 
@@ -128,7 +124,6 @@ def sync_index():
 
 
 sync_index()
-
 
 
 def retrieve_stuff(query, k=K, thresh=THRESHOLD):
@@ -165,7 +160,6 @@ def answer(query):
     sources = sorted({d.metadata.get("source", "?") for d, _ in chunks})
     return {"answer": resp.content, "sources": sources}
 
-TIME_FMT = "%Y-%m-%d %H:%M"
 
 WANTS_TO_RESERVE = re.compile(
     r"\b(reserve|book)\s+(a|me|my|the)\b"
@@ -199,7 +193,7 @@ def check_time(v):
         raise ValueError("Use YYYY-MM-DD HH:MM, like 2026-12-20 09:00.")
 
 
-QUESTIONS = [
+STEPS = [
     ("first_name", "What's your first name?", check_name),
     ("last_name", "And your last name?", check_name),
     ("car_number", "What's the plate number?", check_plate),
@@ -208,73 +202,67 @@ QUESTIONS = [
 ]
 
 
-class ReservationFlow:
-    def __init__(self):
-        self.reset()
-
-    def reset(self):
-        self.active = False
-        self.confirming = False
-        self.data = {}
-        self.step = 0
-
-    def start(self):
-        self.reset()
-        self.active = True
-        return ("Sure, let's set up a reservation (say 'cancel' at any point).\n"+ QUESTIONS[0][1])
-
-    def check_times(self, key, value):
-        if key == "start_time":
-            if datetime.strptime(value, TIME_FMT) <= datetime.now():
-                raise ValueError("The start has to be in the future.")
-            
-        elif key == "end_time":
-            start = datetime.strptime(self.data["start_time"], TIME_FMT)
-
-            if datetime.strptime(value, TIME_FMT) <= start:
-                raise ValueError("The end has to be after the start.")
-
-    def handle(self, text):
-        word = text.strip().lower()
-
-        if word in CANCEL_WORDS:
-            self.reset()
-            return "Okay, cancelled. Anything else?"
-
-        if self.confirming:
-            if word in YES_WORDS:
-                rid = save_reservation(self.data)
-                self.reset()
-                return f"Done, reservation #{rid} is saved (pending approval)."
-            if word in NO_WORDS:
-                self.reset()
-                return "No problem, I've dropped it."
-            return "Just 'yes' or 'no' please."
-
-        key, question, parse = QUESTIONS[self.step]
-        try:
-            value = parse(text)
-            self.check_times(key, value)
-        except ValueError as err:
-            return f"{err}\n{question}"
-
-        self.data[key] = value
-        self.step += 1
-        if self.step < len(QUESTIONS):
-            return QUESTIONS[self.step][1]
+def new_flow():
+    return {"active": False, "confirming": False, "data": {}, "step": 0}
 
 
+def start_reservation(flow):
+    flow.update(new_flow())
+    flow["active"] = True
+    return ("Sure, let's set up a reservation (say 'cancel' at any point).\n"
+            + STEPS[0][1])
 
-        self.confirming = True
-        d = self.data
-        return (
-            "Here's what I have:\n"
-            f"  Name:  {d['first_name']} {d['last_name']}\n"
-            f"  Plate: {d['car_number']}\n"
-            f"  From:  {d['start_time']}\n"
-            f"  To:    {d['end_time']}\n"
-            "Confirm? (yes / no)"
-        )
+
+def check_times(flow, key, value):
+    if key == "start_time":
+        if datetime.strptime(value, TIME_FMT) <= datetime.now():
+            raise ValueError("The start has to be in the future.")
+    elif key == "end_time":
+        start = datetime.strptime(flow["data"]["start_time"], TIME_FMT)
+        if datetime.strptime(value, TIME_FMT) <= start:
+            raise ValueError("The end has to be after the start.")
+
+
+def handle_reservation(text, flow):
+    word = text.strip().lower()
+
+    if word in CANCEL_WORDS:
+        flow.update(new_flow())
+        return "Okay, cancelled. Anything else?"
+
+    if flow["confirming"]:
+        if word in YES_WORDS:
+            rid = save_reservation(flow["data"])
+            flow.update(new_flow())
+            return f"Done, reservation #{rid} is saved (pending approval)."
+        if word in NO_WORDS:
+            flow.update(new_flow())
+            return "No problem, I've dropped it."
+        return "Just 'yes' or 'no' please."
+
+    key, question, parse = STEPS[flow["step"]]
+    try:
+        value = parse(text)
+        check_times(flow, key, value)
+    except ValueError as err:
+        return f"{err}\n{question}"
+
+    flow["data"][key] = value
+    flow["step"] += 1
+
+    if flow["step"] < len(STEPS):
+        return STEPS[flow["step"]][1]
+
+    flow["confirming"] = True
+    d = flow["data"]
+    return (
+        "Here's what I have:\n"
+        f"  Name:  {d['first_name']} {d['last_name']}\n"
+        f"  Plate: {d['car_number']}\n"
+        f"  From:  {d['start_time']}\n"
+        f"  To:    {d['end_time']}\n"
+        "Confirm? (yes / no)"
+    )
 
 
 def handle_message(text, flow):
@@ -282,21 +270,21 @@ def handle_message(text, flow):
 
     if verdict == "block":
         return BLOCK_MESSAGE
-    if flow.active:
-        return flow.handle(text)
+    if flow["active"]:
+        return handle_reservation(text, flow)
     if WANTS_TO_RESERVE.search(clean):
-        return flow.start()
+        return start_reservation(flow)
 
-    
     return answer(clean)["answer"]
 
 
 def run_chat():
     print("\nParking Assistant (type 'exit' to quit)\n")
-    flow = ReservationFlow()
+    flow = new_flow()
 
     while True:
         q = input("You: ").strip()
+
         if q.lower() == "exit":
             break
         if not q:
