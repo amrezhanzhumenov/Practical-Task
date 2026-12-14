@@ -14,6 +14,13 @@ from langchain_community.document_loaders import DirectoryLoader, TextLoader
 
 from guardrails import apply_input_guard, BLOCK_MESSAGE
 
+
+import requests
+
+ADMIN_URL = "http://127.0.0.1:8001"
+
+WATCHING = []
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_PATH = os.path.join(BASE_DIR, "data")
 CHROMA_DIR = os.path.join(BASE_DIR, "chroma_langchain_db")
@@ -22,6 +29,30 @@ DB_PATH = os.path.join(BASE_DIR, "sql_db", "parking.db")
 K = 3
 THRESHOLD = 0.45
 TIME_FMT = "%Y-%m-%d %H:%M"
+
+
+def send_to_admin(rid, data):
+    try:
+        r = requests.post(f"{ADMIN_URL}/requests",
+                          json={"reservation_id": rid, **data}, timeout=60)
+        r.raise_for_status()
+        return True
+    except requests.RequestException:
+        return False
+
+def check_updates():
+    notes = []
+    for rid in list(WATCHING):
+        try:
+            r = requests.get(f"{ADMIN_URL}/requests/{rid}", timeout=5).json()
+        except (requests.RequestException, ValueError):
+            continue
+        if r.get("status") in ("approved", "rejected"):
+            set_status(rid, r["status"])
+            WATCHING.remove(rid)
+            notes.append(f"Update on reservation #{rid}: "
+                         f"{r.get('user_message') or r['status']}")
+    return "\n".join(notes)
 
 
 @contextmanager
@@ -233,8 +264,14 @@ def handle_reservation(text, flow):
     if flow["confirming"]:
         if word in YES_WORDS:
             rid = save_reservation(flow["data"])
+            sent = send_to_admin(rid, flow["data"])
             flow.update(new_flow())
-            return f"Done, reservation #{rid} is saved (pending approval)."
+            if sent:
+                WATCHING.append(rid)
+                return (f"Reservation #{rid} saved and sent to the "
+                        "administrator. I'll tell you when they reply.")
+            return (f"Reservation #{rid} saved, but the administrator "
+                    "can't be reached right now. It stays pending.")
         if word in NO_WORDS:
             flow.update(new_flow())
             return "No problem, I've dropped it."
@@ -265,7 +302,7 @@ def handle_reservation(text, flow):
     )
 
 
-def handle_message(text, flow):
+def route_message(text, flow):
     verdict, clean = apply_input_guard(text)
 
     if verdict == "block":
@@ -276,6 +313,11 @@ def handle_message(text, flow):
         return start_reservation(flow)
 
     return answer(clean)["answer"]
+
+def handle_message(text, flow):
+    reply = route_message(text, flow)
+    updates = check_updates()
+    return f"{updates}\n\n{reply}" if updates else reply
 
 
 def run_chat():
