@@ -27,17 +27,27 @@ def list_pending() -> str:
 def decide(reservation_id: int, approve: bool, reason: str = "") -> str:
     """Approve (approve=true) or reject (approve=false) a reservation by id.
     Only call this when the administrator explicitly asks for it."""
-    resp = requests.post(
-        f"{ADMIN_URL}/requests/{reservation_id}/decision",
-        json={"approve": approve, "reason": reason},
-        timeout=60,
-    )
+    try:
+        resp = requests.post(
+            f"{ADMIN_URL}/requests/{reservation_id}/decision",
+            json={"approve": approve, "reason": reason},
+            timeout=60,
+        )
+    except requests.RequestException:
+        return "ERROR: the admin server is not reachable."
     if resp.status_code == 404:
         return f"ERROR: no request with id {reservation_id}."
     if resp.status_code == 409:
         return f"ERROR: request {reservation_id} was already decided."
     resp.raise_for_status()
-    return f"Request {reservation_id} is now {resp.json()['status']}."
+
+    r = resp.json()
+    msg = (f"({r['first_name']} {r['last_name']}) is now {r['status']}.")
+    if approve:
+        msg += (" Recorded in the file."
+                if r.get("file_written")
+                else f"file write failed ({r.get('file_message')}).")
+    return msg
 
 
 SYSTEM = (

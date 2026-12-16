@@ -1,6 +1,10 @@
+## What's in the system
+
+
 1. **Customer assistant** (`parking_dude.py`) — answers parking questions using RAG, collects reservation details through a step-by-step prompt, saves them to SQLite, and notifies the admin server.
-2. **Admin agent** (`admin_chat.py`) — a LangChain tool-calling agent that talks to the administrator. It can list pending reservations and approve or reject them.
-3. **Admin server** (`admin_side_llm.py`) — a FastAPI app on port `8001` that acts as the bridge. It reads/writes the same SQLite database, generates admin-facing and customer-facing messages with the LLM, and exposes REST endpoints.
+2. **Admin server** (`admin_side_llm.py`) — a FastAPI app on port `8001` that acts as the bridge. It reads/writes the same SQLite database, generates admin-facing and customer-facing messages with the LLM, and exposes REST endpoints.
+3. **Admin agent** (`admin_chat.py`) — a LangChain tool-calling agent that talks to the administrator. It can list pending reservations, approve or reject them, and trigger the MCP file write on approval.
+4. **MCP file writer** (`MCP_stuff.py`) — connects to the `@modelcontextprotocol/server-filesystem` MCP server over stdio. When a reservation is approved, the admin server calls it to append a line to `reservations_data/confirmed_reservations.txt`.
 
 The flow:
 
@@ -16,6 +20,8 @@ Admin opens admin_chat.py
 Admin types "approve 5, reason: ok"
   -> agent calls decide tool -> POST /requests/5/decision
   -> admin server updates sqlite status='approved', admin_note=<llm msg>
+  -> admin server calls write_confirmed_reservation() from MCP_stuff.py
+  -> MCP filesystem server appends line to confirmed_reservations.txt
 Customer types anything in parking_dude.py
   -> check_updates polls GET /requests/5
   -> sees status='approved' -> set_status in sqlite -> prints update
@@ -26,6 +32,7 @@ Customer types anything in parking_dude.py
 ## What you'll need
 
 - Python 3.10+
+- Node.js / `npx` (for the `@modelcontextprotocol/server-filesystem` MCP server)
 - [Ollama](https://ollama.com) running locally with:
 
   ```bash
@@ -39,8 +46,9 @@ Customer types anything in parking_dude.py
   pip install fastapi uvicorn requests \
               langchain-ollama langchain-core langchain-text-splitters \
               langchain-chroma langchain-community langchain \
-              langgraph chromadb pytest
+              langchain-mcp-adapters langgraph chromadb pytest
   ```
+
 ---
 
 ## Files
@@ -48,8 +56,9 @@ Customer types anything in parking_dude.py
 | File | What it does |
 |---|---|
 | `parking_dude.py` | Customer assistant. RAG Q&A, reservation flow, SQLite, polls admin server for updates. |
-| `admin_side_llm.py` | FastAPI server on `:8001`. REST bridge between customer and admin. Reads/writes `sql_db/parking.db`. |
+| `admin_side_llm.py` | FastAPI server on `:8001`. REST bridge between customer and admin. Reads/writes `sql_db/parking.db`. Calls `MCP_stuff.write_confirmed_reservation` on approval. |
 | `admin_chat.py` | LangChain tool-calling agent for the administrator. Uses `list_pending` and `decide` tools that call the admin server. |
+| `MCP_stuff.py` | Connects to the MCP filesystem server over stdio. Validates reservation data, checks for duplicates, appends approved reservations to `reservations_data/confirmed_reservations.txt`. |
 | `guardrails.py` | Input screening: prompt-injection patterns, data-extraction patterns, PII redaction. |
 | `evaluate.py` | Pytest eval harness. 23 questions, scores retrieval + answers, writes `evaluation_report_stage1.md`. |
 | `test_guardrails.py` | Plain assertion script for the guardrails (not pytest). |
@@ -57,6 +66,7 @@ Customer types anything in parking_dude.py
 | `chroma_langchain_db/` | Chroma vector store. Auto-created; delete to rebuild. |
 | `sql_db/parking.db` | Reservations. Shared between customer and admin server. |
 | `sql_db/admin_checkpoints.db` | LangGraph checkpointer for admin_chat conversation history. |
+| `reservations_data/confirmed_reservations.txt` | Approved reservations, one per line. Written by the MCP filesystem server. |
 
 ---
 
@@ -70,7 +80,10 @@ ollama serve
 
 **Terminal 2 — Admin server:**
 
+Make sure you're in the `Practical-Task` folder (where `admin_side_llm.py` lives):
+
 ```bash
+cd Practical-Task
 uvicorn admin_side_llm:app --port 8001
 ```
 
@@ -112,6 +125,12 @@ Admin: approve 5, reason: all good
 Assistant: Request 5 is now approved.
 ```
 
+On approval, the admin server calls `write_confirmed_reservation()`. The MCP filesystem server writes a line to `reservations_data/confirmed_reservations.txt`:
+
+```
+Amre Test | 123ABC02 | 2026-12-20 09:00 -> 2026-12-20 12:00 | 2026-12-16 14:30:05
+```
+
 **Back to Terminal 3 (Customer):** type anything (e.g. `hello`) to trigger the poll. The customer assistant will print:
 
 ```
@@ -124,11 +143,30 @@ That's the full loop.
 
 ---
 
+## How the MCP file write works
+
+`MCP_stuff.py` uses `langchain_mcp_adapters` to spawn the official `@modelcontextprotocol/server-filesystem` server via `npx`:
+
+```python
+SERVER_COMMAND = "npx"
+SERVER_ARGS = ["-y", "@modelcontextprotocol/server-filesystem", DATA_DIR]
+```
+
+`write_confirmed_reservation(row)`:
+
+1. Validates `first_name`, `last_name`, `car_number`, `start_time`, `end_time` with the same rules as the customer assistant. Rejects invalid data before touching the file.
+2. Builds the line: `Name | Car Number | Start -> End | Approval Time`.
+3. Uses a `threading.Lock` so concurrent approvals don't race on the same file.
+4. Opens an MCP session, lists the directory, reads the existing file if present, checks for duplicates by prefix (`Name | Plate | Start -> End | `), and writes the new content via `write_file`.
+5. Retries up to 3 times with backoff if the MCP call fails or times out (60s per attempt).
+
+The directory `reservations_data/` is created automatically. The MCP server is scoped to that directory, so it can't write anywhere else on disk.
+
+---
+
 ## Why the customer has to type something to see updates
 
 The customer side uses `input()`, which blocks. There's no way to push a notification into a blocking terminal prompt. So `check_updates()` runs at the start of every `handle_message` call. The admin's approval sits in the DB/server until the customer types any message — then the bot surfaces the update along with the answer.
-
-This is a REPL limitation, not a design choice. If you wanted real-time push, you'd need a GUI or websocket.
 
 ---
 
@@ -196,7 +234,7 @@ FastAPI on `:8001`. Endpoints:
 | `GET` | `/` | Redirects to `/docs` |
 | `POST` | `/requests` | Called by customer after saving. Generates `admin_message` with LLM. Returns it. |
 | `GET` | `/requests/pending` | Reads SQLite `WHERE status='pending'`. Returns rows shaped for the admin agent. |
-| `POST` | `/requests/{id}/decision` | Updates `status` to `approved`/`rejected`, generates `user_message` with LLM, stores it in `admin_note`, returns row. |
+| `POST` | `/requests/{id}/decision` | Updates `status` to `approved`/`rejected`, generates `user_message` with LLM, stores it in `admin_note`. On approval, calls `write_confirmed_reservation` from `MCP_stuff.py`. Returns row. |
 | `GET` | `/requests/{id}` | Customer polls this. Returns row with `user_message` and `status`. |
 
 **The server reads and writes `sql_db/parking.db` directly.** There's no in-memory `REQUESTS` dict anymore. If the admin rejects, the DB row says `rejected` immediately — no polling needed, no amnesia on restart.
@@ -213,12 +251,6 @@ Two tools, both call the FastAPI server:
 
 - `list_pending()` — `GET /requests/pending`.
 - `decide(reservation_id, approve, reason)` — `POST /requests/{id}/decision`.
-
-The system prompt says:
-
-> Use decide ONLY when the administrator clearly asks to approve or reject a specific id. Never guess an id and never decide on your own.
-
-The docstrings on the `@tool` functions **are part of the prompt** — LangChain sends them as the tool descriptions. Don't remove them; `qwen2.5:7b` relies on them to pick the right tool.
 
 Run it:
 
@@ -281,20 +313,3 @@ pytest evaluate.py -v
 `teardown_module` writes `evaluation_report_stage1.md`. Latest run: 44 entries (positive questions are run twice — once for retrieval check, once for answer check), 95% recall, 46% precision, 100% answer accuracy. The 46% precision is because 3 chunks retrieved with 1 right = 0.33 on single-source questions.
 
 `build_prompt` and `retrieve_stuff` are imported from `parking_dude.py`, so the eval measures the same code path users hit.
-
----
-
-## Tuning
-
-| Where | What | Default |
-|---|---|---|
-| `parking_dude.py` top | `K` | 3 |
-| `parking_dude.py` top | `THRESHOLD` | 0.45 |
-| `parking_dude.py` `sync_index` | chunk size / overlap | 500 / 100 |
-| `parking_dude.py` | embedder | `nomic-embed-text` |
-| `parking_dude.py` | generator | `qwen2.5:7b`, temp 0 |
-| `admin_side_llm.py` | admin LLM | `qwen2.5:7b`, temp 0 |
-| `admin_chat.py` | admin agent LLM | `qwen2.5:7b`, temp 0 |
-| `evaluate.py` top | `K`, `THRESHOLD` | 3, 0.45 |
-
-Raise `THRESHOLD` if the LLM is answering from its own knowledge. Lower it if it's refusing too often. Lower `K` before raising `THRESHOLD` if retrieval is pulling the wrong files.

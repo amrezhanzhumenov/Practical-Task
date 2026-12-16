@@ -7,6 +7,7 @@ from pydantic import BaseModel
 from langchain_ollama import ChatOllama
 from langchain_core.messages import SystemMessage, HumanMessage
 
+from MCP_stuff import write_confirmed_reservation
 
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),"sql_db", "parking.db")
 app = FastAPI(title="Parking Admin Agent")
@@ -120,8 +121,17 @@ def decide(reservation_id: int, decision: Decision):
         fallback=f"Your reservation #{reservation_id} was {new_status}. " f"{decision.reason}".strip(),
     )
     with db() as conn:
-        conn.execute("UPDATE reservations SET status=?, admin_note=? WHERE id=?", (new_status, user_message, reservation_id),)
-        return to_api(get_row(conn, reservation_id))
+        conn.execute(
+            "UPDATE reservations SET status=?, admin_note=? WHERE id=?",
+            (new_status, user_message, reservation_id),
+        )
+        result = to_api(get_row(conn, reservation_id))
+
+    if decision.approve:
+        ok, msg = write_confirmed_reservation(result)
+        result["file_written"] = ok
+        result["file_message"] = msg
+    return result
 
 
 @app.get("/requests/{reservation_id}")
