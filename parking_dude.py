@@ -15,6 +15,7 @@ from langchain_community.document_loaders import DirectoryLoader, TextLoader
 from guardrails import apply_input_guard, BLOCK_MESSAGE
 
 
+
 import requests
 
 ADMIN_URL = "http://127.0.0.1:8001"
@@ -321,22 +322,24 @@ def handle_message(text, flow):
 
 
 def run_chat():
+    
+    from graph import build_workflow
     print("\nParking Assistant (type 'exit' to quit)\n")
-    flow = new_flow()
+    app = build_workflow()
+    config = {"configurable": {"thread_id": "user-session-1"}}
 
     while True:
         q = input("You: ").strip()
-
         if q.lower() == "exit":
             break
         if not q:
             continue
 
         t0 = time.perf_counter()
-        reply = handle_message(q, flow)
+        state = app.invoke({"user_input": q}, config=config)
         elapsed = time.perf_counter() - t0
 
-        print(f"\nAssistant: {reply}\n  [{elapsed:.2f}s]\n")
+        print(f"\nAssistant: {state['reply']}\n  [{elapsed:.2f}s]\n")
 
 
 if __name__ == "__main__":

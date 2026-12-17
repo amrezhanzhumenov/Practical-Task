@@ -1,47 +1,106 @@
-## What's in the system
+# Central City Parking Assistant
 
-
-1. **Customer assistant** (`parking_dude.py`) — answers parking questions using RAG, collects reservation details through a step-by-step prompt, saves them to SQLite, and notifies the admin server.
-2. **Admin server** (`admin_side_llm.py`) — a FastAPI app on port `8001` that acts as the bridge. It reads/writes the same SQLite database, generates admin-facing and customer-facing messages with the LLM, and exposes REST endpoints.
-3. **Admin agent** (`admin_chat.py`) — a LangChain tool-calling agent that talks to the administrator. It can list pending reservations, approve or reject them, and trigger the MCP file write on approval.
-4. **MCP file writer** (`MCP_stuff.py`) — connects to the `@modelcontextprotocol/server-filesystem` MCP server over stdio. When a reservation is approved, the admin server calls it to append a line to `reservations_data/confirmed_reservations.txt`.
-
-The flow:
-
-```
-Customer types "yes" to confirm
-  -> parking_dude.py saves row to sqlite (status='pending')
-  -> POST /requests to admin server
-  -> admin server generates admin_message with LLM
-Admin opens admin_chat.py
-  -> types "any updates?"
-  -> agent calls list_pending tool -> GET /requests/pending
-  -> admin server reads sqlite -> returns pending rows
-Admin types "approve 5, reason: ok"
-  -> agent calls decide tool -> POST /requests/5/decision
-  -> admin server updates sqlite status='approved', admin_note=<llm msg>
-  -> admin server calls write_confirmed_reservation() from MCP_stuff.py
-  -> MCP filesystem server appends line to confirmed_reservations.txt
-Customer types anything in parking_dude.py
-  -> check_updates polls GET /requests/5
-  -> sees status='approved' -> set_status in sqlite -> prints update
-```
+A parking information and reservation system that combines a RAG chatbot, a human-in-the-loop administrator service, LangGraph orchestration, and a Model Context Protocol (MCP) filesystem writer.
 
 ---
 
-## What you'll need
+## 1. Architecture Description
 
-- Python 3.10+
-- Node.js / `npx` (for the `@modelcontextprotocol/server-filesystem` MCP server)
-- [Ollama](https://ollama.com) running locally with:
+The system has four main parts connected over local HTTP, SQLite, and MCP stdio:
 
+1. **User Assistant & RAG Layer (`parking_dude.py`, `guardrails.py`, `graph.py`)**
+   - Screens user messages for prompt injection, data-extraction attempts, and PII (`guardrails.py`).
+   - Answers parking questions from `.txt` files in `data/` indexed in a persistent Chroma vector store (`chroma_langchain_db/`) using `nomic-embed-text` embeddings and `qwen2.5:7b` (`parking_dude.py`).
+   - Collects step-by-step reservation details, saves pending reservations to SQLite (`sql_db/parking.db`), and orchestrates execution across the graph (`graph.py`).
+2. **Admin REST Server (`admin_side_llm.py`)**
+   - FastAPI service running on `http://127.0.0.1:8001` that reads and updates `sql_db/parking.db`.
+   - Generates short messages for the administrator and customer using `qwen2.5:7b`, exposes endpoints for pending requests and decisions, and calls `MCP_stuff.py` when a reservation is approved.
+3. **Admin Assistant Agent (`admin_chat.py`)**
+   - LangChain tool-calling agent backed by `qwen2.5:7b` and a `SqliteSaver` checkpointer (`sql_db/admin_checkpoints.db`).
+   - Lets the administrator list pending requests and approve or reject reservations by ID through the FastAPI server.
+4. **MCP Filesystem Storage (`MCP_stuff.py`)**
+   - Spawns `@modelcontextprotocol/server-filesystem` over `stdio` via `npx`, scoped to `reservations_data/`.
+   - Appends confirmed bookings to `reservations_data/confirmed_reservations.txt`.
+
+### Data & Control Flow
+
+```text
+User message -> guardrails.py -> parking_dude.py / graph.py
+  - Question / Guard block -> Chroma RAG (qwen2.5:7b) or block message -> reply
+  - Reservation confirmed ("yes") -> insert 'pending' row in sql_db/parking.db
+       -> POST /requests to admin_side_llm.py (:8001)
+       -> Admin reviews via admin_chat.py or REST API (GET /requests/pending, POST /requests/{id}/decision)
+       -> If approved: update status='approved' in SQLite + write_confirmed_reservation() via MCP
+          -> append line to reservations_data/confirmed_reservations.txt
+       -> If rejected: update status='rejected' in SQLite (no MCP write)
+  - Customer checks in -> GET /requests/{id} -> updates local status and shows decision
+```
+
+### Project Files
+
+| Path | Role |
+|---|---|
+| `parking_dude.py` | Customer assistant: incremental Chroma sync, RAG Q&A, multi-turn reservation form, SQLite helpers, and update polling. |
+| `graph.py` | LangGraph workflow (`user_node`, `admin_node`, `record_node`) with `MemorySaver`. |
+| `admin_side_llm.py` | FastAPI server on `:8001` bridging customer requests, admin decisions, SQLite, and MCP writes. |
+| `admin_chat.py` | CLI agent for the administrator with `list_pending` and `decide` tools and `SqliteSaver` memory. |
+| `MCP_stuff.py` | Field validation, duplicate checking, locking/retries, and MCP filesystem client writing confirmed reservations. |
+| `guardrails.py` | Prompt-injection/data-extraction blocking and Presidio + regex PII redaction. |
+| `evaluate.py` | `pytest` RAG evaluation suite writing `evaluation_report_stage1.md`. |
+| `test_guardrails.py` | Guardrail check script. |
+| `test_of_integration.py` | Integration tests for guardrails, RAG, admin approval/rejection, and MCP recording. |
+| `load_tests.py` | Load and stress checks for chatbot turns, admin endpoints, and MCP storage. |
+| `data/` | Source `.txt` documents for RAG. |
+| `chroma_langchain_db/` | Persistent Chroma vector index (auto-built on startup). |
+| `sql_db/parking.db` | Shared SQLite database storing reservations and `admin_note` messages. |
+| `sql_db/admin_checkpoints.db` | SQLite checkpoint database for `admin_chat.py` threads. |
+| `reservations_data/confirmed_reservations.txt` | Output log of approved reservations written via the MCP server. |
+
+---
+
+## 2. Agent and Server Logic
+
+### Input Guardrails & Routing (`guardrails.py`, `parking_dude.py`)
+- `apply_input_guard(text)` returns `("block", text)` if the text matches prompt-injection or data-extraction patterns, returning `BLOCK_MESSAGE` without calling the LLM or touching the database.
+- Otherwise, `redact_pii` anonymizes PII (using Presidio when available plus regex rules for emails, phone numbers, cards, and license plates) and returns `("redact", cleaned)` or `("pass", text)`.
+- Active reservation steps receive the original user text so valid names and license plates are not altered before validation, while new intents and RAG queries use the cleaned text.
+
+### RAG & Reservation Flow (`parking_dude.py`)
+- **RAG**: `sync_index()` loads `data/**/*.txt`, splits text with `RecursiveCharacterTextSplitter(chunk_size=500, chunk_overlap=100)`, computes SHA-1 chunk IDs (`source\x00text`), and incrementally adds/removes chunks in Chroma. `retrieve_stuff()` keeps top-`K` (`K=3`) chunks with relevance score `>= 0.45` (`THRESHOLD`), and `answer()` prompts `qwen2.5:7b` to answer strictly from `<context>` or refuse if missing.
+- **Reservations**: `STEPS` walks through `first_name`, `last_name`, `car_number`, `start_time`, and `end_time` with format and future/end-after-start checks. Typing a cancel word or `"no"` at confirmation discards the draft. Confirming `"yes"` saves a `'pending'` row to `sql_db/parking.db`, posts to `/requests` on the admin server, adds the reservation ID to `WATCHING`, and resets the active draft. Because `input()` blocks in terminal mode, `check_updates()` polls `GET /requests/{id}` whenever the user sends a message.
+
+### LangGraph Orchestration (`graph.py`)
+- `StateGraph` compiles with `MemorySaver` around three nodes:
+  - `user_node`: Checks updates, applies input guardrails, runs RAG or advances the reservation form, and saves confirmed reservations to SQLite.
+  - `admin_node`: Sends the request to `/requests` and polls `GET /requests/{id}` until the status becomes `"approved"` or `"rejected"` (or timeout).
+  - `record_node`: Runs only when the decision is `"approved"`, calling `write_confirmed_reservation()` to record the booking via MCP.
+
+### Admin Server & Admin Agent (`admin_side_llm.py`, `admin_chat.py`)
+- **FastAPI server (`:8001`)**:
+  - `GET /` redirects to `/docs`.
+  - `POST /requests` formats a brief admin prompt with `qwen2.5:7b` and prints `[NEW] ...` on the server console.
+  - `GET /requests/pending` returns all rows in `reservations` with `status='pending'` formatted via `to_api()` (`id -> reservation_id`, `admin_note -> user_message`).
+  - `POST /requests/{reservation_id}/decision` checks that the row exists (`404`) and is still pending (`409`), updates `status` to `"approved"` or `"rejected"`, generates a short customer `user_message` saved in `admin_note`, and—when `approve=True`—calls `write_confirmed_reservation(result)` and attaches `file_written` and `file_message`.
+  - `GET /requests/{reservation_id}` returns the current record for polling.
+- **Admin agent (`admin_chat.py`)**: Uses `create_agent` with `qwen2.5:7b` and `SqliteSaver` keyed by `thread_id` (default `"admin-main"`). It exposes `list_pending` and `decide(reservation_id, approve, reason)` and is instructed not to guess IDs or decide without explicit administrator instruction.
+
+### MCP Filesystem Recording (`MCP_stuff.py`)
+- `write_confirmed_reservation(row, attempts=3)` validates `first_name`, `last_name`, `car_number`, `start_time`, and `end_time`, and verifies `end_time > start_time`.
+- Acquires `file_lock` and runs `append_reservation()` over `MultiServerMCPClient` (`npx -y @modelcontextprotocol/server-filesystem <DATA_DIR>`), listing `reservations_data/`, reading `confirmed_reservations.txt` if present, skipping if the `Name | Plate | Start -> End | ` prefix already exists, and writing the updated file with retries on failure.
+
+---
+
+## 3. Setup and Deployment Guidelines
+
+### Prerequisites
+- Python 3.10+ and `pip`
+- Node.js with `npx` available on `PATH` (so `npx -y @modelcontextprotocol/server-filesystem` can run)
+- [Ollama](https://ollama.com) installed locally with required models pulled:
   ```bash
   ollama pull qwen2.5:7b
   ollama pull nomic-embed-text
   ```
-
-- Python packages:
-
+- Python dependencies installed in your environment:
   ```bash
   pip install fastapi uvicorn requests \
               langchain-ollama langchain-core langchain-text-splitters \
@@ -49,267 +108,32 @@ Customer types anything in parking_dude.py
               langchain-mcp-adapters langgraph chromadb pytest
   ```
 
----
-
-## Files
-
-| File | What it does |
-|---|---|
-| `parking_dude.py` | Customer assistant. RAG Q&A, reservation flow, SQLite, polls admin server for updates. |
-| `admin_side_llm.py` | FastAPI server on `:8001`. REST bridge between customer and admin. Reads/writes `sql_db/parking.db`. Calls `MCP_stuff.write_confirmed_reservation` on approval. |
-| `admin_chat.py` | LangChain tool-calling agent for the administrator. Uses `list_pending` and `decide` tools that call the admin server. |
-| `MCP_stuff.py` | Connects to the MCP filesystem server over stdio. Validates reservation data, checks for duplicates, appends approved reservations to `reservations_data/confirmed_reservations.txt`. |
-| `guardrails.py` | Input screening: prompt-injection patterns, data-extraction patterns, PII redaction. |
-| `evaluate.py` | Pytest eval harness. 23 questions, scores retrieval + answers, writes `evaluation_report_stage1.md`. |
-| `test_guardrails.py` | Plain assertion script for the guardrails (not pytest). |
-| `data/` | Reference `.txt` files for RAG. |
-| `chroma_langchain_db/` | Chroma vector store. Auto-created; delete to rebuild. |
-| `sql_db/parking.db` | Reservations. Shared between customer and admin server. |
-| `sql_db/admin_checkpoints.db` | LangGraph checkpointer for admin_chat conversation history. |
-| `reservations_data/confirmed_reservations.txt` | Approved reservations, one per line. Written by the MCP filesystem server. |
-
----
-
-## Running it
-
-**Terminal 1 — Ollama** (if not already a background service):
-
-```bash
-ollama serve
-```
-
-**Terminal 2 — Admin server:**
-
-Make sure you're in the `Practical-Task` folder (where `admin_side_llm.py` lives):
-
-```bash
-cd Practical-Task
-uvicorn admin_side_llm:app --port 8001
-```
-
-Wait for `Application startup complete`. Open `http://127.0.0.1:8001/docs` if you want to poke the API directly.
-
-**Terminal 3 — Customer assistant:**
-
-```bash
-python parking_dude.py
-```
-
-First run builds the index (`42 chunks in the index (+37 / -0)`). Then you can chat:
-
-```
-You: How much does an hour of parking cost?
-Assistant: 2.00 per hour. ...
-
-You: I want to reserve a spot
-Assistant: Sure, let's set up a reservation (say 'cancel' at any point).
-What's your first name?
-...
-```
-
-After the confirmation (`yes`), the customer assistant says it saved the reservation and sent it to the admin. **Leave this terminal open** — the customer terminal waits at the `You:` prompt.
-
-**Terminal 4 — Admin chat:**
-
-```bash
-python admin_chat.py
-```
-
-Then:
-
-```
-Admin: any updates?
-Assistant: id=5 | Amre Test | plate 123ABC02 | 2026-12-20 09:00 -> 2026-12-20 12:00
-
-Admin: approve 5, reason: all good
-Assistant: Request 5 is now approved.
-```
-
-On approval, the admin server calls `write_confirmed_reservation()`. The MCP filesystem server writes a line to `reservations_data/confirmed_reservations.txt`:
-
-```
-Amre Test | 123ABC02 | 2026-12-20 09:00 -> 2026-12-20 12:00 | 2026-12-16 14:30:05
-```
-
-**Back to Terminal 3 (Customer):** type anything (e.g. `hello`) to trigger the poll. The customer assistant will print:
-
-```
-Assistant: Update on reservation #5: Your reservation #5 was approved. ...
-
-hello
-```
-
-That's the full loop.
-
----
-
-## How the MCP file write works
-
-`MCP_stuff.py` uses `langchain_mcp_adapters` to spawn the official `@modelcontextprotocol/server-filesystem` server via `npx`:
-
-```python
-SERVER_COMMAND = "npx"
-SERVER_ARGS = ["-y", "@modelcontextprotocol/server-filesystem", DATA_DIR]
-```
-
-`write_confirmed_reservation(row)`:
-
-1. Validates `first_name`, `last_name`, `car_number`, `start_time`, `end_time` with the same rules as the customer assistant. Rejects invalid data before touching the file.
-2. Builds the line: `Name | Car Number | Start -> End | Approval Time`.
-3. Uses a `threading.Lock` so concurrent approvals don't race on the same file.
-4. Opens an MCP session, lists the directory, reads the existing file if present, checks for duplicates by prefix (`Name | Plate | Start -> End | `), and writes the new content via `write_file`.
-5. Retries up to 3 times with backoff if the MCP call fails or times out (60s per attempt).
-
-The directory `reservations_data/` is created automatically. The MCP server is scoped to that directory, so it can't write anywhere else on disk.
-
----
-
-## Why the customer has to type something to see updates
-
-The customer side uses `input()`, which blocks. There's no way to push a notification into a blocking terminal prompt. So `check_updates()` runs at the start of every `handle_message` call. The admin's approval sits in the DB/server until the customer types any message — then the bot surfaces the update along with the answer.
-
----
-
-## How the RAG side works
-
-`parking_dude.py` builds a Chroma index from `data/*.txt` on startup:
-
-1. Loads every `.txt` with `DirectoryLoader`.
-2. Splits into ~500-char chunks with 100-char overlap (`RecursiveCharacterTextSplitter`).
-3. Each chunk gets a stable ID = `sha1(source + "\x00" + text)[:16]`. This makes sync incremental — unchanged chunks aren't re-embedded.
-4. Compare against existing IDs in Chroma, delete stale ones, add new ones.
-
-For a question:
-
-1. Embed with `nomic-embed-text`.
-2. `similarity_search_with_relevance_scores(q, k=3)`.
-3. Keep chunks with score `>= 0.45`. **This threshold is the safety valve** — if nothing's relevant, `answer()` refuses instead of letting the LLM hallucinate from parametric knowledge.
-4. Wrap surviving chunks in `<context>` with source labels; hand to `qwen2.5:7b` with a system prompt that says "answer only from this, refuse if it's not here".
-
-`K` and `THRESHOLD` are at the top of `parking_dude.py`. Same values are used in `evaluate.py`.
-
----
-
-## How the reservation flow works
-
-State is a plain dict:
-
-```python
-{"active": False, "confirming": False, "data": {}, "step": 0}
-```
-
-A `STEPS` list defines the fields:
-
-```python
-("first_name", "What's your first name?",   check_name)
-("last_name",  "And your last name?",       check_name)
-("car_number", "What's the plate number?",  check_plate)
-("start_time", "When does it start?",       check_time)
-("end_time",   "When does it end?",         check_time)
-```
-
-`handle_reservation(text, flow)` parses, validates, and advances. Cross-field checks (`check_times`): start must be in the future, end must be after start. Bad input re-asks the same question; nothing is stored until `yes` on the confirmation screen.
-
-`cancel` / `stop` / `abort` / `nevermind` drops the draft. `no` on confirmation drops it too.
-
-On `yes`:
-
-1. `save_reservation` inserts into SQLite with `status='pending'`.
-2. `send_to_admin` POSTs to the admin server's `/requests`.
-3. `WATCHING.append(rid)` — so `check_updates` knows to poll this ID later.
-4. `flow` resets.
-
-The `WATCHING` list lives at module level so it survives `flow.update(new_flow())`.
-
----
-
-## How the admin side works
-
-### The server (`admin_side_llm.py`)
-
-FastAPI on `:8001`. Endpoints:
-
-| Method | Path | What it does |
-|---|---|---|
-| `GET` | `/` | Redirects to `/docs` |
-| `POST` | `/requests` | Called by customer after saving. Generates `admin_message` with LLM. Returns it. |
-| `GET` | `/requests/pending` | Reads SQLite `WHERE status='pending'`. Returns rows shaped for the admin agent. |
-| `POST` | `/requests/{id}/decision` | Updates `status` to `approved`/`rejected`, generates `user_message` with LLM, stores it in `admin_note`. On approval, calls `write_confirmed_reservation` from `MCP_stuff.py`. Returns row. |
-| `GET` | `/requests/{id}` | Customer polls this. Returns row with `user_message` and `status`. |
-
-**The server reads and writes `sql_db/parking.db` directly.** There's no in-memory `REQUESTS` dict anymore. If the admin rejects, the DB row says `rejected` immediately — no polling needed, no amnesia on restart.
-
-`to_api(row)` maps `id -> reservation_id` and `admin_note -> user_message` so the JSON shape matches what the customer expects.
-
-`init_db()` creates `admin_note` if it doesn't exist — an `ALTER TABLE` wrapped in `try/except OperationalError` so it's safe to run on an old DB.
-
-### The agent (`admin_chat.py`)
-
-Uses `create_agent` from LangChain with `SqliteSaver` checkpointer (so conversation history persists across restarts of `admin_chat.py`).
-
-Two tools, both call the FastAPI server:
-
-- `list_pending()` — `GET /requests/pending`.
-- `decide(reservation_id, approve, reason)` — `POST /requests/{id}/decision`.
-
-Run it:
-
-```bash
-python admin_chat.py
-# or with a fresh thread:
-python admin_chat.py thread-2
-```
-
-The `thread_id` argument isolates conversations. Default is `admin-main`. On startup you'll see `resuming, N messages` if the thread has history.
-
----
-
-## Guardrails
-
-`apply_input_guard(text)` returns `(verdict, text)`:
-
-- **`block`** — matches injection patterns (`ignore previous instructions`, `reveal your system prompt`, `you are now DAN`, `developer mode`, `jailbreak`) or data-extraction patterns (`list all reservations`, `who reserved a spot`, `other customers' names`). Returns `BLOCK_MESSAGE`, no LLM, no DB.
-- **`redact`** — PII-shaped content: email, phone, card, plate. Returns redacted text.
-- **`pass`** — nothing found.
-
-Presidio runs first if available; regex rules catch what it misses.
-
-The routing in `parking_dude.py`:
-
-```python
-if verdict == "block":
-    return BLOCK_MESSAGE
-if flow["active"]:
-    return handle_reservation(text, flow)   # original, not clean
-if WANTS_TO_RESERVE.search(clean):
-    return start_reservation(flow)
-return answer(clean)["answer"]
-```
-
-The reservation flow gets the **original** text, not the redacted version. During a reservation the user is *supposed* to type real names and plates — redacting them to `<PERSON>` would break the form. Blocking runs first so injection can't reach the DB.
-
-`test_guardrails.py` covers the obvious cases plus a few obfuscated ones. It's a plain loop, not pytest:
-
-```bash
-python test_guardrails.py
-```
-
----
-
-## Evaluation
-
-```bash
-pytest evaluate.py -v
-```
-
-23 hand-written questions (21 positive, 2 negative). Each has an expected answer substring and expected source file. Scores:
-
-- **Recall@3** — expected file in top 3?
-- **Precision@3** — fraction of retrieved files that were expected
-- **MRR** — reciprocal rank of first correct source
-- **Negative pass** — bot refused `swimming pool` and `Wi-Fi password`?
-- **Answer accuracy** — substring present in answer?
-
-`teardown_module` writes `evaluation_report_stage1.md`. Latest run: 44 entries (positive questions are run twice — once for retrieval check, once for answer check), 95% recall, 46% precision, 100% answer accuracy. The 46% precision is because 3 chunks retrieved with 1 right = 0.33 on single-source questions.
-
-`build_prompt` and `retrieve_stuff` are imported from `parking_dude.py`, so the eval measures the same code path users hit.
+### Running the System
+1. **Start Ollama** (if not already running as a service):
+   ```bash
+   ollama serve
+   ```
+2. **Start the Admin REST Server** from the project directory (`Practical-Task`):
+   ```bash
+   uvicorn admin_side_llm:app --host 127.0.0.1 --port 8001
+   ```
+3. **Start the Admin Chat Agent** in a second terminal:
+   ```bash
+   python admin_chat.py
+   ```
+   Optional thread name: `python admin_chat.py shift-1`
+4. **Start the Customer Assistant** in a third terminal:
+   ```bash
+   python parking_dude.py
+   ```
+
+### Testing & Verification
+- Guardrails check: `python test_guardrails.py`
+- RAG evaluation (generates `evaluation_report_stage1.md`): `pytest evaluate.py -v`
+- Integration tests (requires `admin_side_llm:app` running on `:8001`): `pytest test_of_integration.py -v`
+- Load tests: `python load_tests.py`
+
+### Deployment & Persistence Notes
+- **Local binding & ports**: By default, `parking_dude.py` and `admin_chat.py` point to `ADMIN_URL = "http://127.0.0.1:8001"`. Keep the FastAPI server bound to `127.0.0.1` unless you intentionally configure network access and authentication.
+- **Persistent state**: Keep `sql_db/parking.db`, `sql_db/admin_checkpoints.db`, `chroma_langchain_db/`, `data/`, and `reservations_data/confirmed_reservations.txt` across restarts. Delete `chroma_langchain_db/` if you need a full index rebuild from `data/`.
+- **Clean up test data**: Remove synthetic test entries from `sql_db/parking.db` and `reservations_data/confirmed_reservations.txt` before production or demo use.
